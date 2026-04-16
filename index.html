@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eldor SOP - Digital Management System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; margin: 0; }
+        
+        .app-container { display: flex; height: 100vh; width: 100vw; overflow: hidden; }
+        
+        .sidebar { 
+            width: 320px; flex-shrink: 0; background: white; border-right: 1px solid #e2e8f0; 
+            display: flex; flex-direction: column; transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1); 
+            overflow: hidden; z-index: 100;
+        }
+        .sidebar.collapsed { width: 84px; }
+        .sidebar.collapsed .hide-on-collapse { display: none !important; }
+        .sidebar.collapsed .center-on-collapse { justify-content: center; width: 100%; }
+        
+        .main-content { flex-grow: 1; overflow-y: auto; padding: 2rem; position: relative; }
+        
+        .canvas-container { position: relative; display: inline-block; width: 100%; background: #eee; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; cursor: crosshair; }
+        canvas { display: block; max-width: 100%; height: auto; }
+        
+        .marker { position: absolute; width: 32px; height: 32px; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: bold; transform: translate(-50%, -50%); border: 2px solid white; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.2); z-index: 10; transition: transform 0.2s; pointer-events: auto; }
+        .marker:hover { transform: translate(-50%, -50%) scale(1.15); }
+        .marker-red { background: rgba(239, 68, 68, 0.95); }
+        .marker-blue { background: rgba(59, 130, 246, 0.95); }
+        .marker-green { background: rgba(34, 197, 94, 0.95); }
+
+        .marker-operator {
+            position: absolute; background: #000080; color: white; padding: 4px 12px; border-radius: 6px; font-size: 10px; font-weight: 800; display: flex; align-items: center; gap: 6px; transform: translate(-50%, -50%); border: 2px solid white; box-shadow: 0 4px 12px rgba(0,0,0,0.3); white-space: nowrap; z-index: 20; pointer-events: auto; cursor: pointer;
+        }
+
+        .tool-btn { transition: all 0.2s; border: 1px solid #e2e8f0; }
+        .tool-btn.active { background-color: #000080; color: white; border-color: #000080; transform: translateY(-2px); box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .tab-btn.active { border-bottom: 3px solid #000080; color: #000080; font-weight: 700; }
+        
+        .loading-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.95); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 9999; }
+        .loading-overlay.active { display: flex; }
+
+        #loginScreen { background: linear-gradient(135deg, #000080 0%, #000044 100%); position: fixed; inset: 0; z-index: 8000; }
+        #operatorView { position: fixed; inset: 0; background: #f1f5f9; z-index: 9000; overflow-y: auto; display: none; }
+        
+        .step-card { transition: all 0.2s; cursor: pointer; border-left: 4px solid transparent; }
+        .check-indicator { width: 32px; height: 32px; border: 2px solid #cbd5e1; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: all 0.2s; background: white; flex-shrink: 0; box-shadow: inset 0 2px 4px rgba(0,0,0,0.05); }
+        
+        .step-card.completed { opacity: 0.6; border-left-color: #22c55e; background: #f0fdf4 !important; }
+        .step-card.completed .check-indicator { background-color: #22c55e; border-color: #22c55e; }
+
+        .project-group-header {
+            padding: 10px 12px; background: #f8fafc; font-size: 10px; font-weight: 800; color: #475569; text-transform: uppercase; margin-top: 8px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; border: 1px solid #f1f5f9;
+        }
+        .project-group-header:hover { background: #f1f5f9; }
+        .project-group-header .chevron { transition: transform 0.2s; }
+        .project-group-header.collapsed .chevron { transform: rotate(-90deg); }
+        
+        .folder-content { overflow: hidden; }
+        .folder-content.hidden { display: none; }
+
+        .action-btn { padding: 6px; border-radius: 6px; transition: all 0.2s; display: flex; align-items: center; justify-content: center; background: white; border: 1px solid #f1f5f9; }
+        .action-btn:hover { background-color: #f1f5f9; transform: scale(1.1); }
+
+        /* QR Modal Styling for overflow fix */
+        .modal-scrollable { max-height: 90vh; overflow-y: auto; scrollbar-width: thin; }
+        #qrcode img { margin: 0 auto; display: block; max-width: 100%; height: auto; }
+    </style>
+</head>
+<body>
+
+    <!-- Operator View -->
+    <div id="operatorView" class="flex flex-col">
+        <header class="bg-[#000080] text-white p-4 sticky top-0 z-50 flex items-center justify-between shadow-lg">
+            <div class="flex items-center gap-3">
+                <div id="opLogoContainer" class="w-10 h-10 bg-white rounded-lg p-1 flex items-center justify-center"></div>
+                <div>
+                    <h1 id="opSopTitle" class="font-bold text-sm leading-tight uppercase">LOADING...</h1>
+                    <p id="opSopSubtitle" class="text-[10px] opacity-70 uppercase tracking-wider font-medium"></p>
+                </div>
+            </div>
+            <button onclick="exitOperatorView()" class="bg-white/10 p-2 rounded-lg flex items-center gap-2 text-[10px] font-bold">
+                <i data-lucide="log-out" class="w-4 h-4"></i> LOGOUT
+            </button>
+        </header>
+
+        <main class="p-4 space-y-6 max-w-2xl mx-auto w-full">
+            <div id="opWarningsArea" class="hidden">
+                <div class="bg-red-50 border-l-4 border-red-500 p-4 rounded-xl">
+                    <h3 class="text-red-600 font-bold text-xs uppercase mb-2 flex items-center gap-2">
+                        <i data-lucide="alert-triangle" class="w-4 h-4"></i> CRITICAL WARNINGS
+                    </h3>
+                    <div id="opWarningsList" class="space-y-1 text-red-700 text-sm font-semibold"></div>
+                </div>
+            </div>
+            <div id="opMedia" class="space-y-4"></div>
+            <div class="space-y-3">
+                <h3 class="text-xs font-extrabold text-slate-400 uppercase tracking-widest px-1">INSTRUCTION STEPS</h3>
+                <div id="opStepsList" class="space-y-3"></div>
+            </div>
+        </main>
+        <footer class="p-8 text-center text-slate-400 text-[10px] uppercase font-bold tracking-[0.2em]">ELDOR DIGITAL SOP SYSTEM &copy; 2026</footer>
+    </div>
+
+    <!-- QR Code Modal (Optimized for no-overflow) -->
+    <div id="qrModal" class="fixed inset-0 bg-black/70 z-[9995] hidden items-center justify-center p-4 backdrop-blur-md">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center relative modal-scrollable">
+            <button id="closeQrX" class="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-600 transition-colors">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+
+            <div class="w-14 h-14 bg-blue-50 text-[#000080] rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="qr-code"></i>
+            </div>
+            <h3 class="text-lg font-bold mb-1">SOP QR Code</h3>
+            <p class="text-slate-500 mb-4 text-xs">Scan or download for operator access.</p>
+            
+            <div id="qrcode" class="bg-white p-2 rounded-2xl border border-slate-100 inline-block mb-4 shadow-sm"></div>
+            
+            <div class="flex flex-col gap-2">
+                <button id="downloadQrBtn" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg hover:bg-blue-700 text-sm">
+                    <i data-lucide="download" class="w-4 h-4"></i> Download QR
+                </button>
+                <button id="copyUrlBtn" class="w-full py-3 bg-slate-100 rounded-xl font-bold text-[#000080] flex items-center justify-center gap-2 text-sm">
+                    <i data-lucide="copy" class="w-4 h-4"></i> Copy Link
+                </button>
+                <button id="closeQrModalBtn" class="w-full py-3 bg-slate-200 text-slate-700 rounded-xl font-bold hover:bg-slate-300 text-sm">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Login Screen -->
+    <div id="loginScreen" class="flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-md rounded-3xl p-10 shadow-2xl space-y-8 text-center">
+            <div class="w-20 h-20 bg-blue-50 rounded-2xl mx-auto flex items-center justify-center mb-4">
+                <i data-lucide="shield-check" class="w-10 h-10 text-[#000080]"></i>
+            </div>
+            <h2 class="text-3xl font-bold text-slate-900">Eldor SOP Panel</h2>
+            <form id="loginForm" class="space-y-5 text-left">
+                <input type="text" id="usernameInput" value="eldor" required class="w-full px-4 py-3.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500" placeholder="Username">
+                <input type="password" id="passwordInput" value="eldor123" required class="w-full px-4 py-3.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500" placeholder="Password">
+                <div id="loginError" class="hidden text-red-500 text-sm font-medium text-center bg-red-50 py-2 rounded-lg">Login failed</div>
+                <button type="submit" class="w-full py-4 bg-[#000080] text-white rounded-xl font-bold shadow-xl hover:bg-blue-900 transition-all active:scale-95">Admin Login</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="loading" class="loading-overlay">
+        <div class="w-14 h-14 border-4 border-[#000080] border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="font-bold text-[#000080] text-lg" id="loadingText">Processing...</p>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div id="confirmModal" class="fixed inset-0 bg-black/60 z-[9900] hidden items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl text-center">
+            <div class="w-12 h-12 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="trash-2" class="w-6 h-6"></i>
+            </div>
+            <h3 class="text-lg font-bold mb-1 text-slate-900">Are you sure?</h3>
+            <p class="text-slate-500 mb-6 text-xs px-4">This document will be permanently deleted.</p>
+            <div class="flex gap-3">
+                <button id="confirmCancel" class="flex-grow py-2.5 bg-slate-100 text-slate-700 rounded-xl font-bold text-sm">Cancel</button>
+                <button id="confirmDelete" class="flex-grow py-2.5 bg-red-500 text-white rounded-xl font-bold text-sm shadow-md">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container opacity-0 pointer-events-none transition-opacity duration-700" id="mainApp">
+        <aside id="sidebar" class="sidebar">
+            <div class="p-6 border-b flex items-center justify-between bg-slate-50/50 overflow-hidden">
+                <div class="flex items-center gap-3 center-on-collapse">
+                    <div id="sidebarToggle" class="w-8 h-8 bg-[#000080] rounded-lg flex items-center justify-center cursor-pointer shadow-lg">
+                        <i data-lucide="layers" class="w-4 h-4 text-white"></i>
+                    </div>
+                    <h2 class="font-bold text-slate-800 hide-on-collapse whitespace-nowrap">SOP Archive</h2>
+                </div>
+                <button id="refreshArchiveBtn" class="p-2 hover:bg-slate-200 rounded-lg text-slate-500 hide-on-collapse shrink-0"><i data-lucide="rotate-cw" class="w-4 h-4"></i></button>
+            </div>
+            <div id="archiveSidebarList" class="flex-grow overflow-y-auto p-2"></div>
+        </aside>
+
+        <main class="main-content">
+            <div class="max-w-5xl mx-auto space-y-6">
+                <!-- Header Info -->
+                <div class="flex flex-col md:flex-row items-center gap-6 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div id="logoUploadBox" class="w-20 h-20 shrink-0 border-2 border-dashed border-slate-200 rounded-xl flex items-center justify-center cursor-pointer overflow-hidden bg-slate-50">
+                        <img id="logoPreview" class="hidden w-full h-full object-contain p-2">
+                        <div id="logoPlaceholder" class="text-slate-300 text-[9px] uppercase font-bold">Logo</div>
+                        <input type="file" id="logoInput" class="hidden" accept="image/*">
+                    </div>
+                    <div class="flex-grow flex flex-col gap-2 w-full">
+                        <input type="text" id="sopTitleInput" class="w-full border-b-2 border-slate-100 focus:border-[#000080] outline-none font-extrabold text-2xl text-[#000080]" placeholder="SOP TITLE">
+                        <input type="text" id="sopSubtitleInput" class="w-full text-sm border-b-2 border-slate-100 outline-none text-slate-500" placeholder="PROJECT / LINE / CUSTOMER">
+                    </div>
+                    <div class="flex flex-col gap-2 shrink-0">
+                        <div class="flex bg-[#000080] rounded-xl shadow-lg overflow-hidden h-11">
+                            <button id="exportPdfBtn" class="px-5 text-xs text-white font-bold hover:bg-[#000066] border-r border-white/20 flex items-center gap-2"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> PDF</button>
+                            <button id="exportSupabaseBtn" class="px-5 text-xs text-white font-bold hover:bg-[#000066] flex items-center gap-2"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> SAVE</button>
+                        </div>
+                        <button id="resetBtn" class="text-[10px] text-red-500 font-bold hover:underline text-right uppercase">Reset</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div class="lg:col-span-2 space-y-6">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                            <div class="flex border-b border-slate-100 mb-6 gap-6">
+                                <button id="tab0" class="tab-btn active px-4 py-2 text-xs font-bold uppercase">Image 1</button>
+                                <button id="tab1" class="tab-btn px-4 py-2 text-xs font-bold uppercase">Image 2</button>
+                            </div>
+                            <div id="uploadArea" class="bg-slate-50 py-24 rounded-2xl border-2 border-dashed border-slate-200 text-center cursor-pointer hover:bg-slate-100 transition-colors">
+                                <i data-lucide="camera" class="w-8 h-8 text-blue-500 mx-auto mb-4"></i>
+                                <p class="font-bold text-slate-600 text-sm">Upload Image</p>
+                                <input type="file" id="fileInput" class="hidden" accept="image/*">
+                            </div>
+                            <div id="editorArea" class="hidden space-y-4">
+                                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border">
+                                    <div class="flex gap-1.5" id="toolBox">
+                                        <button id="toolRed" class="tool-btn active p-2 rounded-lg border bg-white"><div class="w-4 h-4 rounded-full bg-red-500"></div></button>
+                                        <button id="toolBlue" class="tool-btn p-2 rounded-lg border bg-white"><div class="w-4 h-4 rounded-full bg-blue-500"></div></button>
+                                        <button id="toolGreen" class="tool-btn p-2 rounded-lg border bg-white"><div class="w-4 h-4 rounded-full bg-green-500"></div></button>
+                                        <button id="toolArrow" class="tool-btn p-2 rounded-lg border bg-white"><i data-lucide="arrow-up-right" class="w-4 h-4"></i></button>
+                                        <button id="toolOperator" class="tool-btn p-2 rounded-lg border bg-white"><i data-lucide="user" class="w-4 h-4"></i></button>
+                                    </div>
+                                    <button id="clearImgBtn" class="px-3 py-2 text-[11px] font-bold text-red-600 bg-white border rounded-lg">Remove Image</button>
+                                </div>
+                                <div class="canvas-container" id="canvasContainer">
+                                    <canvas id="mainCanvas"></canvas>
+                                    <div id="markersOverlay" class="absolute inset-0 pointer-events-none"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-6">
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-[400px] flex flex-col">
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="font-extrabold text-[#000080] text-[11px] uppercase tracking-wider">INSTRUCTION STEPS</h3>
+                                <button id="addManualBtn" class="bg-blue-600 text-white text-[10px] px-2.5 py-1.5 rounded-lg font-bold">+ Manual</button>
+                            </div>
+                            <div class="flex-grow overflow-auto pr-1">
+                                <div id="tableBody" class="space-y-2"></div>
+                                <div id="emptyTableState" class="text-center py-10 text-slate-300 text-[10px]">No steps added.</div>
+                            </div>
+                        </div>
+                        <div class="bg-white p-5 rounded-2xl border border-red-50 shadow-sm">
+                            <h3 class="font-bold text-red-600 text-[11px] uppercase mb-4 flex items-center gap-2"><i data-lucide="alert-circle" class="w-3 h-3"></i> CRITICAL WARNINGS</h3>
+                            <div id="warningsContainer" class="space-y-2"></div>
+                            <button id="addWarningBtn" class="mt-4 w-full py-2.5 border-2 border-dashed border-red-100 text-red-300 text-[10px] rounded-xl font-bold">+ Add Warning</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const SUPABASE_URL = 'https://rqfvepaidqmagxymjajp.supabase.co'; 
+        const SUPABASE_ANON_KEY = 'sb_publishable_JpwitHutc1HlchWlUkqnEg_ySn75yNM';
+        const BUCKET_NAME = 'sop-pdfs'; 
+
+        let supabaseClient = null;
+        let deleteTargetData = null; 
+        let currentViewUrl = "";
+        let currentSopTitleForQr = "";
+        let els = {};
+        let ctx = null;
+        
+        window.activeIdx = 0; 
+        window.images = [null, null]; 
+        window.points = []; 
+        window.arrows = [];
+        window.warnings = []; 
+        window.currentMode = 'red'; 
+        window.lastColor = 'red';
+        window.tempArrowStart = null;
+        
+        const ADMIN_U = "eldor", ADMIN_P = "eldor123";
+
+        async function initApp() {
+            try {
+                const getEl = id => document.getElementById(id);
+                els = {
+                    loginScreen: getEl('loginScreen'),
+                    loginForm: getEl('loginForm'),
+                    usernameInput: getEl('usernameInput'),
+                    passwordInput: getEl('passwordInput'),
+                    loginError: getEl('loginError'),
+                    mainApp: getEl('mainApp'),
+                    operatorView: getEl('operatorView'),
+                    sidebar: getEl('sidebar'),
+                    sidebarToggle: getEl('sidebarToggle'),
+                    archiveSidebarList: getEl('archiveSidebarList'),
+                    refreshArchiveBtn: getEl('refreshArchiveBtn'),
+                    fileInput: getEl('fileInput'),
+                    logoInput: getEl('logoInput'),
+                    uploadArea: getEl('uploadArea'),
+                    editorArea: getEl('editorArea'),
+                    mainCanvas: getEl('mainCanvas'),
+                    markersOverlay: getEl('markersOverlay'),
+                    tableBody: getEl('tableBody'),
+                    emptyTableState: getEl('emptyTableState'),
+                    warningsContainer: getEl('warningsContainer'),
+                    addWarningBtn: getEl('addWarningBtn'),
+                    sopTitleInput: getEl('sopTitleInput'),
+                    sopSubtitleInput: getEl('sopSubtitleInput'),
+                    logoPreview: getEl('logoPreview'),
+                    logoPlaceholder: getEl('logoPlaceholder'),
+                    logoUploadBox: getEl('logoUploadBox'),
+                    loading: getEl('loading'),
+                    loadingText: getEl('loadingText'),
+                    confirmModal: getEl('confirmModal'),
+                    confirmDelete: getEl('confirmDelete'),
+                    confirmCancel: getEl('confirmCancel'),
+                    qrModal: getEl('qrModal'),
+                    closeQrX: getEl('closeQrX'),
+                    downloadQrBtn: getEl('downloadQrBtn'),
+                    copyUrlBtn: getEl('copyUrlBtn'),
+                    closeQrModalBtn: getEl('closeQrModalBtn'),
+                    exportSupabaseBtn: getEl('exportSupabaseBtn'),
+                    exportPdfBtn: getEl('exportPdfBtn'),
+                    resetBtn: getEl('resetBtn'),
+                    addManualBtn: getEl('addManualBtn'),
+                    clearImgBtn: getEl('clearImgBtn'),
+                    toolBtns: {
+                        red: getEl('toolRed'),
+                        blue: getEl('toolBlue'),
+                        green: getEl('toolGreen'),
+                        arrow: getEl('toolArrow'),
+                        operator: getEl('toolOperator')
+                    },
+                    tabBtns: [getEl('tab0'), getEl('tab1')]
+                };
+
+                if (els.mainCanvas) ctx = els.mainCanvas.getContext('2d');
+                if (typeof supabase !== 'undefined') { supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); }
+                
+                attachEventListeners();
+
+                const params = new URLSearchParams(window.location.search);
+                const viewPath = params.get('view');
+                if (viewPath && els.loginScreen) {
+                    els.loginScreen.classList.add('hidden');
+                    loadOperatorSop(viewPath);
+                }
+                
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+                toggleLoading(false);
+            } catch (err) { console.error("Boot error:", err); }
+        }
+
+        function attachEventListeners() {
+            if (!els.loginForm) return;
+
+            els.loginForm.onsubmit = (e) => {
+                e.preventDefault();
+                if (els.usernameInput.value === ADMIN_U && els.passwordInput.value === ADMIN_P) {
+                    els.loginScreen.style.display = 'none'; 
+                    els.mainApp.style.opacity = '1'; 
+                    els.mainApp.classList.remove('pointer-events-none'); 
+                    fetchArchive();
+                } else { els.loginError.classList.remove('hidden'); }
+            };
+
+            if (els.sidebarToggle) els.sidebarToggle.onclick = () => { els.sidebar.classList.toggle('collapsed'); };
+            if (els.refreshArchiveBtn) els.refreshArchiveBtn.onclick = fetchArchive;
+            if (els.resetBtn) els.resetBtn.onclick = () => { if(confirm("Clear all?")) { window.points=[]; window.images=[null,null]; window.warnings=[]; window.arrows=[]; renderAll(); renderWarnings(); } };
+            if (els.addWarningBtn) els.addWarningBtn.onclick = () => { window.warnings.push({ text: '' }); renderWarnings(); };
+            if (els.addManualBtn) els.addManualBtn.onclick = () => { window.points.push({ px: null, py: null, description: '', type: 'red', isSilent: false, imgIdx: -1, isManual: true }); renderAll(); };
+            
+            if (els.uploadArea) els.uploadArea.onclick = () => els.fileInput.click();
+            if (els.logoUploadBox) els.logoUploadBox.onclick = () => els.logoInput.click();
+            if (els.clearImgBtn) els.clearImgBtn.onclick = clearCurrentImage;
+            
+            const closeQr = () => { if(els.qrModal) els.qrModal.classList.add('hidden'); };
+            if (els.closeQrModalBtn) els.closeQrModalBtn.onclick = closeQr;
+            if (els.closeQrX) els.closeQrX.onclick = closeQr;
+            
+            if (els.copyUrlBtn) els.copyUrlBtn.onclick = copyCurrentUrl;
+            if (els.downloadQrBtn) els.downloadQrBtn.onclick = downloadQrWithTitle;
+
+            if (els.mainCanvas) els.mainCanvas.onclick = handleCanvasClick;
+            if (els.fileInput) els.fileInput.onchange = handleFileChange;
+            if (els.logoInput) els.logoInput.onchange = handleLogoChange;
+            if (els.exportSupabaseBtn) els.exportSupabaseBtn.onclick = handleSave;
+            if (els.exportPdfBtn) els.exportPdfBtn.onclick = handlePdfExport;
+
+            els.tabBtns.forEach((btn, idx) => {
+                if (btn) btn.onclick = () => {
+                    window.activeIdx = idx;
+                    els.tabBtns.forEach((b, i) => b && b.classList.toggle('active', i === idx));
+                    renderAll();
+                };
+            });
+
+            Object.entries(els.toolBtns).forEach(([mode, btn]) => {
+                if (btn) btn.onclick = () => {
+                    window.currentMode = mode;
+                    if (['red','blue','green'].includes(mode)) window.lastColor = mode;
+                    Object.values(els.toolBtns).forEach(b => b && b.classList.remove('active'));
+                    btn.classList.add('active');
+                };
+            });
+
+            if (els.confirmCancel) els.confirmCancel.onclick = () => { els.confirmModal.classList.add('hidden'); };
+            if (els.confirmDelete) els.confirmDelete.onclick = async () => {
+                toggleLoading(true, "Deleting...");
+                await supabaseClient.storage.from(BUCKET_NAME).remove([deleteTargetData]);
+                els.confirmModal.classList.add('hidden');
+                fetchArchive();
+                toggleLoading(false);
+            };
+        }
+
+        function toggleLoading(show, text = "Processing...") {
+            if (!els.loading) return;
+            els.loadingText.innerText = text;
+            els.loading.classList.toggle('active', show);
+        }
+
+        function drawArrowHead(c, fx, fy, tx, ty, color) { 
+            const headlen = 25; const angle = Math.atan2(ty - fy, tx - fx); 
+            c.beginPath(); c.strokeStyle = color; c.lineWidth = 6; c.moveTo(fx, fy); c.lineTo(tx, ty); c.stroke(); 
+            c.beginPath(); c.fillStyle = color; c.moveTo(tx, ty); 
+            c.lineTo(tx - headlen * Math.cos(angle - Math.PI/6), ty - headlen * Math.sin(angle - Math.PI/6)); 
+            c.lineTo(tx - headlen * Math.cos(angle + Math.PI/6), ty - headlen * Math.sin(angle + Math.PI/6)); 
+            c.closePath(); c.fill(); 
+        }
+
+        function renderAll() {
+            const img = window.images[window.activeIdx];
+            if (img && ctx) {
+                els.uploadArea.classList.add('hidden'); els.editorArea.classList.remove('hidden');
+                els.mainCanvas.width = 1200; els.mainCanvas.height = img.height * (1200 / img.width);
+                ctx.drawImage(img, 0, 0, 1200, els.mainCanvas.height);
+                window.arrows.forEach(a => { if (a.imgIdx === window.activeIdx) drawArrowHead(ctx, (a.x1/100)*1200, (a.y1/100)*els.mainCanvas.height, (a.x2/100)*1200, (a.y2/100)*els.mainCanvas.height, a.color); });
+            } else if (els.uploadArea) {
+                els.uploadArea.classList.remove('hidden'); els.editorArea.classList.add('hidden');
+            }
+            
+            if (els.markersOverlay) els.markersOverlay.innerHTML = ''; 
+            if (els.tableBody) els.tableBody.innerHTML = '';
+            
+            let count = 0;
+            window.points.forEach((p, idx) => {
+                const needsCounter = (p.type === 'red' || (p.isManual && !p.isSilent));
+                if (needsCounter) count++;
+                if (p.imgIdx === window.activeIdx && !p.isManual && els.markersOverlay) {
+                    const m = document.createElement('div');
+                    m.className = p.type === 'operator' ? 'marker-operator' : `marker marker-${p.type || 'red'}`;
+                    m.innerHTML = p.type === 'operator' ? `OPERATOR` : (p.isSilent ? '' : count);
+                    m.style.left = p.px + '%'; m.style.top = p.py + '%';
+                    m.onclick = (ev) => { ev.stopPropagation(); window.points.splice(idx, 1); renderAll(); };
+                    els.markersOverlay.appendChild(m);
+                }
+                if ((p.type === 'red' || p.isManual) && els.tableBody) {
+                    const row = document.createElement('div');
+                    row.className = "flex items-center gap-3 p-2 bg-slate-50 rounded-lg border border-slate-100 group";
+                    row.innerHTML = `<span class="${p.isManual ? 'bg-blue-600' : 'bg-red-500'} text-white w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0">${count}</span><input class="w-full bg-transparent text-xs outline-none font-medium" value="${p.description || ''}" oninput="window.points[${idx}].description=this.value" placeholder="Step description..."><button onclick="window.points.splice(${idx}, 1); renderAll();" class="opacity-0 group-hover:opacity-100 text-slate-300 hover:text-red-500"><i data-lucide="trash-2" class="w-3 h-3"></i></button>`;
+                    els.tableBody.appendChild(row);
+                }
+            });
+            if (els.emptyTableState) els.emptyTableState.classList.toggle('hidden', count > 0); 
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        async function fetchArchive() {
+            if (!supabaseClient) return;
+            try {
+                const { data: folders } = await supabaseClient.storage.from(BUCKET_NAME).list('public/data');
+                els.archiveSidebarList.innerHTML = '';
+                for (const folder of folders) {
+                    if (folder.id === null) {
+                        const { data: files } = await supabaseClient.storage.from(BUCKET_NAME).list(`public/data/${folder.name}`);
+                        const groupHeader = document.createElement('div'); 
+                        groupHeader.className = "project-group-header";
+                        groupHeader.innerHTML = `<div class="flex items-center gap-2 overflow-hidden"><i data-lucide="folder" class="w-3 h-3 shrink-0"></i><span class="truncate hide-on-collapse">${folder.name.toUpperCase()}</span></div><i data-lucide="chevron-down" class="chevron w-3 h-3 shrink-0 hide-on-collapse"></i>`;
+                        const folderContent = document.createElement('div'); 
+                        folderContent.className = "folder-content";
+                        groupHeader.onclick = () => { groupHeader.classList.toggle('collapsed'); folderContent.classList.toggle('hidden'); };
+                        els.archiveSidebarList.appendChild(groupHeader); els.archiveSidebarList.appendChild(folderContent);
+                        (files || []).filter(f => f.name.endsWith('.json')).forEach(f => {
+                            const path = `public/data/${folder.name}/${f.name}`; 
+                            const sopTitleRaw = f.name.split('_').slice(2).join(' ').replace('.json','').toUpperCase();
+                            const item = document.createElement('div');
+                            item.className = "p-3 bg-white rounded-xl border border-slate-100 flex flex-col group mt-1 ml-2 relative overflow-hidden";
+                            item.innerHTML = `<div class="cursor-pointer overflow-hidden flex-grow mb-2" onclick="loadSopData('${path}')"><p class="text-[10px] font-bold truncate hide-on-collapse">${sopTitleRaw}</p></div><div class="flex gap-1 items-center hide-on-collapse"><button onclick="event.stopPropagation(); loadSopData('${path}')" title="Edit" class="text-blue-500 action-btn"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button><button onclick="event.stopPropagation(); showQrModal('${path}', '${sopTitleRaw}')" title="QR Code" class="text-indigo-500 action-btn"><i data-lucide="qr-code" class="w-3.5 h-3.5"></i></button><button onclick="event.stopPropagation(); loadOperatorSop('${path}')" title="View" class="text-green-500 action-btn"><i data-lucide="eye" class="w-3.5 h-3.5"></i></button><button onclick="event.stopPropagation(); showDeleteConfirm('${path}')" title="Delete" class="text-slate-300 hover:text-red-500 action-btn"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>`;
+                            folderContent.appendChild(item);
+                        });
+                    }
+                }
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            } catch (err) { console.error("Archive error:", err); }
+        }
+
+        async function handleSave() {
+            if (!els.sopTitleInput.value) { alert("Title is required."); return; }
+            toggleLoading(true, "Uploading to cloud...");
+            try {
+                const folderName = (els.sopSubtitleInput.value || "GENERAL").toUpperCase().replace(/[^A-Z0-9]/g, '_');
+                const fileName = `SOP_${Date.now()}_${els.sopTitleInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '_')}.json`;
+                const filePath = `public/data/${folderName}/${fileName}`;
+
+                const state = {
+                    title: els.sopTitleInput.value,
+                    subtitle: els.sopSubtitleInput.value,
+                    points: window.points,
+                    arrows: window.arrows,
+                    warnings: window.warnings,
+                    logo: !els.logoPreview.classList.contains('hidden') ? els.logoPreview.src : null,
+                    images: window.images.map(img => img ? img.src : null)
+                };
+
+                const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
+                const { error } = await supabaseClient.storage.from(BUCKET_NAME).upload(filePath, blob);
+                if (error) throw error;
+
+                toggleLoading(false);
+                showQrModal(filePath, els.sopTitleInput.value);
+                fetchArchive();
+            } catch (err) {
+                toggleLoading(false);
+                alert("Error: " + err.message);
+            }
+        }
+
+        function showQrModal(path, title) {
+            const baseUrl = window.location.origin + window.location.pathname;
+            currentViewUrl = `${baseUrl}?view=${path}`;
+            currentSopTitleForQr = title || "SOP";
+            
+            const qrTarget = document.getElementById('qrcode');
+            if (qrTarget) {
+                qrTarget.innerHTML = "";
+                new QRCode(qrTarget, {
+                    text: currentViewUrl,
+                    width: 256, height: 256,
+                    colorDark: "#000080", colorLight: "#ffffff"
+                });
+            }
+            if (els.qrModal) {
+                els.qrModal.classList.remove('hidden');
+                els.qrModal.classList.add('flex');
+            }
+        }
+
+        function downloadQrWithTitle() {
+            const qrContainer = document.getElementById('qrcode');
+            const qrImg = qrContainer.querySelector('img');
+            if (!qrImg) return;
+
+            const canvas = document.createElement('canvas');
+            const c = canvas.getContext('2d');
+            canvas.width = 400; canvas.height = 500;
+            c.fillStyle = "#ffffff"; c.fillRect(0, 0, canvas.width, canvas.height);
+            c.strokeStyle = "#f1f5f9"; c.lineWidth = 2; c.strokeRect(40, 40, 320, 320);
+            c.drawImage(qrImg, 72, 72, 256, 256);
+            c.fillStyle = "#000080"; c.font = "bold 20px Arial"; c.textAlign = "center";
+            const text = currentSopTitleForQr.toUpperCase();
+            if (c.measureText(text).width > 360) c.font = "bold 16px Arial";
+            c.fillText(text, canvas.width / 2, 430);
+            c.fillStyle = "#94a3b8"; c.font = "12px Arial"; c.fillText("ELDOR DIGITAL SOP SYSTEM", canvas.width / 2, 470);
+            const link = document.createElement('a');
+            link.download = `${text.replace(/\s+/g, '_')}_QR.png`;
+            link.href = canvas.toDataURL("image/png");
+            link.click();
+        }
+
+        function copyCurrentUrl() {
+            const el = document.createElement('textarea');
+            el.value = currentViewUrl;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            alert("Operator link copied!");
+        }
+
+        async function handlePdfExport() {
+            const titleText = (els.sopTitleInput.value || "SOP TITLE").toUpperCase();
+            const subTitleText = (els.sopSubtitleInput.value || "").toLowerCase();
+            toggleLoading(true, "Generating PDF...");
+
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const margin = 10;
+            const contentWidth = pageWidth - (margin * 2);
+            let currentY = margin;
+
+            // Header (image_a34b63 style: Left-Aligned + Gray Box)
+            const headerBlockH = 14;
+            pdf.setFillColor(248, 250, 252);
+            pdf.rect(margin, currentY, contentWidth, headerBlockH, 'F');
+            pdf.setFontSize(16).setFont("helvetica", "bold").setTextColor(0, 0, 128);
+            pdf.text(titleText, margin + 4, currentY + 6.5);
+            pdf.setFontSize(8).setFont("helvetica", "normal").setTextColor(120, 120, 120);
+            pdf.text(subTitleText, margin + 4, currentY + 11);
+            pdf.setDrawColor(0, 0, 128); pdf.setLineWidth(1.2);
+            pdf.line(margin, currentY + headerBlockH, margin + contentWidth, currentY + headerBlockH);
+            currentY += headerBlockH + 10;
+
+            const validPoints = window.points.filter(p => p.type === 'red' || p.isManual);
+            let stepsH = validPoints.length > 0 ? 12 : 0;
+            validPoints.forEach(p => {
+                const lines = pdf.splitTextToSize(p.description || "...", contentWidth - 18);
+                stepsH += Math.max(9, lines.length * 6.2);
+            });
+            let warnH = window.warnings.length > 0 ? 12 : 0;
+            window.warnings.forEach(w => {
+                const lines = pdf.splitTextToSize(w.text || "...", contentWidth - 12);
+                warnH += (lines.length * 5.8);
+            });
+
+            const maxImgHAllowed = pageHeight * 0.38;
+            const remainingForImg = (pageHeight - currentY - stepsH - warnH - 25);
+            const finalMaxImgH = Math.min(remainingForImg, maxImgHAllowed);
+
+            if (window.images.some(img => img !== null)) {
+                for (let i = 0; i < 2; i++) {
+                    if (window.images[i]) {
+                        const img = window.images[i];
+                        const tCanvas = document.createElement('canvas'); const tCtx = tCanvas.getContext('2d');
+                        tCanvas.width = 2000; tCanvas.height = img.height * (2000 / img.width);
+                        tCtx.drawImage(img, 0, 0, 2000, tCanvas.height);
+                        
+                        window.arrows.filter(a => a.imgIdx === i).forEach(a => {
+                            const fx = (a.x1/100)*2000, fy = (a.y1/100)*tCanvas.height;
+                            const tx = (a.x2/100)*2000, ty = (a.y2/100)*tCanvas.height;
+                            tCtx.beginPath(); tCtx.strokeStyle = a.color; tCtx.lineWidth = 16; tCtx.moveTo(fx, fy); tCtx.lineTo(tx, ty); tCtx.stroke();
+                            const headlen = 50; const angle = Math.atan2(ty-fy, tx-fx);
+                            tCtx.beginPath(); tCtx.fillStyle = a.color; tCtx.moveTo(tx, ty);
+                            tCtx.lineTo(tx - headlen * Math.cos(angle-Math.PI/6), ty - headlen * Math.sin(angle-Math.PI/6));
+                            tCtx.lineTo(tx - headlen * Math.cos(angle+Math.PI/6), ty - headlen * Math.sin(angle+Math.PI/6));
+                            tCtx.closePath(); tCtx.fill();
+                        });
+                        let visualCount = 0;
+                        window.points.forEach(p => {
+                            if(p.type === 'red' || p.isManual) visualCount++;
+                            if(p.imgIdx === i && !p.isManual) {
+                                const cx = (p.px/100)*2000, cy = (p.py/100)*tCanvas.height;
+                                tCtx.beginPath(); tCtx.arc(cx, cy, 40, 0, 2*Math.PI);
+                                tCtx.fillStyle = p.type === 'blue' ? '#3b82f6' : p.type === 'green' ? '#22c55e' : '#ef4444';
+                                tCtx.fill(); tCtx.strokeStyle="white"; tCtx.lineWidth=10; tCtx.stroke();
+                                if(p.type !== 'operator' && !p.isSilent) {
+                                    tCtx.fillStyle = "white"; tCtx.font="bold 48px Arial"; tCtx.textAlign="center"; tCtx.textBaseline="middle";
+                                    tCtx.fillText(visualCount, cx, cy);
+                                }
+                            }
+                        });
+
+                        const imgRatio = 2000 / tCanvas.height;
+                        let rWidth = contentWidth * 0.72; 
+                        let rHeight = rWidth / imgRatio;
+                        if (rHeight > (finalMaxImgH / (window.images.filter(x => x).length))) { 
+                            rHeight = (finalMaxImgH / (window.images.filter(x => x).length)); 
+                            rWidth = rHeight * imgRatio; 
+                        }
+                        const xOff = margin + (contentWidth - rWidth) / 2;
+                        pdf.addImage(tCanvas.toDataURL('image/jpeg', 0.95), 'JPEG', xOff, currentY, rWidth, rHeight);
+                        currentY += rHeight + 12;
+                    }
+                }
+            }
+
+            if (validPoints.length > 0) {
+                pdf.setFillColor(241, 245, 249); pdf.rect(margin, currentY, contentWidth, 7, 'F');
+                pdf.setFontSize(10.5).setTextColor(0, 0, 128).setFont("helvetica", "bold");
+                pdf.text("INSTRUCTION STEPS", margin + 3, currentY + 5);
+                currentY += 10;
+                let listIdx = 0;
+                validPoints.forEach((p) => {
+                    listIdx++;
+                    const lines = pdf.splitTextToSize(p.description || "...", contentWidth - 18);
+                    const rowH = Math.max(9, lines.length * 6.2);
+                    pdf.setFillColor(0, 0, 128); pdf.circle(margin + 5, currentY + 0.2, 3.2, 'F');
+                    pdf.setTextColor(255).setFontSize(8).setFont("helvetica", "bold").text(`${listIdx}`, margin + 4.2, currentY + 0.9);
+                    pdf.setTextColor(40).setFontSize(10).setFont("helvetica", "normal").text(lines, margin + 14, currentY + 1.2);
+                    currentY += rowH;
+                });
+            }
+
+            if (window.warnings.length > 0) {
+                currentY += 4;
+                pdf.setFillColor(254, 242, 242); pdf.rect(margin, currentY, contentWidth, 7, 'F');
+                pdf.setFontSize(10.5).setTextColor(185, 28, 28).setFont("helvetica", "bold");
+                pdf.text("CRITICAL WARNINGS", margin + 3, currentY + 5);
+                currentY += 10;
+                pdf.setTextColor(153, 27, 27).setFontSize(10).setFont("helvetica", "normal");
+                window.warnings.forEach((w) => {
+                    const warnLines = pdf.splitTextToSize(w.text || "...", contentWidth - 12);
+                    pdf.setFillColor(185, 28, 28); pdf.circle(margin + 4, currentY - 1, 0.8, 'F');
+                    pdf.text(warnLines, margin + 8, currentY);
+                    currentY += (warnLines.length * 5.8);
+                });
+            }
+            pdf.save(`${titleText.replace(/\s+/g, '_')}_SOP.pdf`);
+            toggleLoading(false);
+        }
+
+        function handleCanvasClick(e) {
+            if (!window.images[window.activeIdx]) return;
+            const rect = els.mainCanvas.getBoundingClientRect();
+            const px = ((e.clientX - rect.left) / rect.width) * 100, py = ((e.clientY - rect.top) / rect.height) * 100;
+            if (window.currentMode === 'arrow') {
+                if (!window.tempArrowStart) window.tempArrowStart = { px, py };
+                else { 
+                    window.arrows.push({ x1: window.tempArrowStart.px, y1: window.tempArrowStart.py, x2: px, y2: py, color: (window.lastColor === 'blue' ? '#3b82f6' : window.lastColor === 'green' ? '#22c55e' : '#ef4444'), imgIdx: window.activeIdx }); 
+                    window.tempArrowStart = null; renderAll(); 
+                }
+            } else { 
+                window.points.push({ px, py, description: '', type: window.currentMode, isSilent: window.currentMode !== 'red', imgIdx: window.activeIdx, isManual: false }); 
+                renderAll(); 
+            }
+        }
+
+        function handleFileChange(e) {
+            const f = e.target.files[0]; if(!f) return;
+            const r = new FileReader(); r.onload = (ev) => { const i = new Image(); i.onload = () => { window.images[window.activeIdx] = i; renderAll(); }; i.src = ev.target.result; }; r.readAsDataURL(f);
+        }
+
+        function handleLogoChange(e) {
+            const f = e.target.files[0]; if(!f) return;
+            const r = new FileReader(); r.onload = (ev) => { els.logoPreview.src = ev.target.result; els.logoPreview.classList.remove('hidden'); els.logoPlaceholder.classList.add('hidden'); }; r.readAsDataURL(f);
+        }
+
+        function showDeleteConfirm(p) { deleteTargetData = p; if(els.confirmModal) { els.confirmModal.classList.remove('hidden'); els.confirmModal.classList.add('flex'); } }
+        function clearCurrentImage() { window.images[window.activeIdx] = null; renderAll(); }
+        function exitOperatorView() { if(els.operatorView) els.operatorView.style.display = 'none'; }
+
+        async function loadSopData(fullPath) {
+            toggleLoading(true, "Loading...");
+            try {
+                const { data } = await supabaseClient.storage.from(BUCKET_NAME).download(fullPath);
+                const s = JSON.parse(await data.text());
+                els.sopTitleInput.value = s.title || ''; els.sopSubtitleInput.value = s.subtitle || '';
+                window.points = s.points || []; window.arrows = s.arrows || []; window.warnings = s.warnings || [];
+                window.images = [null, null];
+                for(let i=0; i<2; i++) if(s.images[i]) { const img = new Image(); img.src = s.images[i]; await new Promise(r => img.onload = r); window.images[i] = img; }
+                if(s.logo) { els.logoPreview.src = s.logo; els.logoPreview.classList.remove('hidden'); els.logoPlaceholder.classList.add('hidden'); }
+                renderAll(); renderWarnings(); toggleLoading(false);
+            } catch (err) { toggleLoading(false); }
+        }
+
+        async function loadOperatorSop(filePath) {
+            toggleLoading(true, "Loading...");
+            try {
+                const { data } = await supabaseClient.storage.from(BUCKET_NAME).download(filePath);
+                const state = JSON.parse(await data.text());
+                document.getElementById('opSopTitle').innerText = (state.title || "SOP").toUpperCase();
+                document.getElementById('opSopSubtitle').innerText = (state.subtitle || "").toUpperCase();
+                const opWarningsArea = document.getElementById('opWarningsArea'); const opWarningsList = document.getElementById('opWarningsList');
+                if (state.warnings && state.warnings.length > 0) {
+                    opWarningsArea.classList.remove('hidden'); opWarningsList.innerHTML = state.warnings.map(w => `<div>• ${w.text}</div>`).join('');
+                } else opWarningsArea.classList.add('hidden');
+                const opMedia = document.getElementById('opMedia'); const opStepsList = document.getElementById('opStepsList');
+                opMedia.innerHTML = ''; opStepsList.innerHTML = '';
+                state.images.forEach((imgSrc, idx) => {
+                    if (!imgSrc) return;
+                    const container = document.createElement('div'); container.className = "bg-white rounded-2xl overflow-hidden shadow-md border border-slate-200 relative mb-4";
+                    const tCanvas = document.createElement('canvas'); const tCtx = tCanvas.getContext('2d');
+                    const imgObj = new Image(); imgObj.src = imgSrc;
+                    imgObj.onload = () => {
+                        tCanvas.width = 1200; tCanvas.height = imgObj.height * (1200 / imgObj.width);
+                        tCtx.drawImage(imgObj, 0, 0, 1200, tCanvas.height);
+                        (state.arrows || []).filter(a => a.imgIdx === idx).forEach(a => drawArrowHead(tCtx, (a.x1/100)*1200, (a.y1/100)*tempC.height, (a.x2/100)*1200, (a.y2/100)*tempC.height, a.color));
+                        const opImg = document.createElement('img'); opImg.src = tCanvas.toDataURL(); opImg.className = "w-full h-auto block"; container.appendChild(opImg);
+                        let visualIdx = 0;
+                        state.points.forEach((p) => {
+                            if (p.type === 'red' || p.isManual) visualIdx++;
+                            if (p.imgIdx === idx && !p.isManual) {
+                                const m = document.createElement('div'); m.className = p.type === 'operator' ? 'marker-operator' : `marker marker-${p.type}`;
+                                m.innerHTML = p.type === 'operator' ? `OPERATOR` : (p.isSilent ? '' : visualIdx);
+                                m.style.left = p.px + '%'; m.style.top = p.py + '%'; container.appendChild(m);
+                            }
+                        });
+                    };
+                    opMedia.appendChild(container);
+                });
+                let stepIdx = 0;
+                state.points.forEach((p) => {
+                    if (p.type === 'red' || p.isManual) {
+                        stepIdx++;
+                        const card = document.createElement('div'); card.className = "bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex gap-4 items-center step-card";
+                        card.innerHTML = `<div class="w-8 h-8 rounded-full ${p.isManual ? 'bg-blue-600' : 'bg-red-500'} text-white flex items-center justify-center font-bold shrink-0">${stepIdx}</div><p class="text-sm font-medium text-slate-700 flex-grow">${p.description || "..."}</p><div class="check-indicator"><i data-lucide="check" class="w-4 h-4"></i></div>`;
+                        card.onclick = function() { this.classList.toggle('completed'); }; opStepsList.appendChild(card);
+                    }
+                });
+                els.operatorView.style.display = 'flex'; toggleLoading(false); if (typeof lucide !== 'undefined') lucide.createIcons();
+            } catch (err) { toggleLoading(false); }
+        }
+
+        function renderWarnings() {
+            if (!els.warningsContainer) return;
+            els.warningsContainer.innerHTML = '';
+            window.warnings.forEach((w, i) => {
+                const d = document.createElement('div'); d.className = "flex gap-2 bg-red-50 p-2 rounded-xl border border-red-100";
+                d.innerHTML = `<textarea class="flex-grow bg-transparent text-xs outline-none text-red-700 font-semibold" oninput="window.warnings[${i}].text=this.value" placeholder="Warning...">${w.text || ''}</textarea><button onclick="window.warnings.splice(${i}, 1); renderWarnings();" class="text-red-300 px-1">&times;</button>`;
+                els.warningsContainer.appendChild(d);
+            });
+        }
+
+        window.onload = initApp;
+    </script>
+</body>
+</html>
